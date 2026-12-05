@@ -15,7 +15,10 @@
 #         (several `metal` lines may share one <name>: a multi-patterned metal drawn on one
 #         datatype per mask. They are ONE conductor; the first line's R/C values apply.)
 #   via   <name> <gds_l>/<dt> <rcut_ohm> <below_metal> <above_metal>
-#   text  <gds_l>/<dt>
+#   text  <gds_l>/<dt> [<metal>]
+#         (a label layer; with <metal> its labels name nets on that metal only, as a kit with one
+#         label datatype per metal draws them; without, on every metal. Several `text` lines may
+#         be given.)
 #
 # Net-dump format (consumed by loom::klayout):
 #   DESIGN <top>
@@ -38,7 +41,7 @@ def log(msg):
 
 
 def parse_layermap(path):
-    metals, vias, text = [], [], None
+    metals, vias, text = [], [], []
     with open(path) as fh:
         for line in fh:
             t = line.split("#", 1)[0].split()
@@ -62,7 +65,7 @@ def parse_layermap(path):
                     })
                 elif kind == "text" and len(t) >= 2:
                     l, d = t[1].split("/")
-                    text = {"layer": int(l), "dtype": int(d)}
+                    text.append({"layer": int(l), "dtype": int(d), "metal": t[2] if len(t) >= 3 else None})
             except ValueError:
                 log(f"skip malformed layermap line: {line.strip()}")
     # One entry per metal NAME, in first-seen order; each carries every GDS layer drawn for it.
@@ -144,10 +147,14 @@ def main():
         if v["below"] in regions and v["above"] in regions:
             l2n.connect(regions[v["below"]], r)
             l2n.connect(r, regions[v["above"]])
-    if text is not None:
-        tl = l2n.make_text_layer(ly.layer(text["layer"], text["dtype"]), "labels")
+    for i, tx in enumerate(text):
+        tl = l2n.make_text_layer(ly.layer(tx["layer"], tx["dtype"]), f"labels{i}")
+        if tx["metal"] is not None and tx["metal"] not in regions:
+            log(f"text {tx['layer']}/{tx['dtype']}: metal {tx['metal']} not in the layermap, labels dropped")
+            continue
         for m in metals:
-            l2n.connect(regions[m["name"]], tl)
+            if tx["metal"] is None or m["name"] == tx["metal"]:
+                l2n.connect(regions[m["name"]], tl)
 
     l2n.extract_netlist()
     nl = l2n.netlist()
