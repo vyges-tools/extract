@@ -546,3 +546,30 @@ fn scales_to_thousands_of_nets() {
         "only adjacent wires (gap 0.5 < 0.7) couple"
     );
 }
+
+/// Rule: the field kernel takes metal thickness from the LEF, else from the deck's `thickness`
+/// line (a tech LEF need not carry THICKNESS), and holds `1/gap` at the deck's `gap_min`
+/// (default 0.2 um, far above an advanced node's minimum spacing).
+/// Cc = eps_r * eps0 * T / max(gap, gap_min) * run.
+#[test]
+fn field_kernel_thickness_from_deck_and_gap_floor() {
+    let nets = [hnet("a", 0.0, 10.0, 0.0), hnet("b", 0.0, 10.0, 0.032)];
+    let cc = |deck: &str, lef_t: &BTreeMap<String, f64>| {
+        let r = RcRules::parse(deck).unwrap();
+        extract_coupling(&nets, &r, &no_widths(), lef_t).iter().map(|c| c.cap_ff).sum::<f64>()
+    };
+    let eps0 = 8.854e-3;
+    let base = "met1 0.1 0.05\neps_r 3\n";
+    let want = 3.0 * eps0 * 0.063 / 0.032 * 10.0;
+    let got = cc(&format!("{base}thickness met1 0.063\ngap_min 0.03\n"), &no_widths());
+    assert!((got - want).abs() < 1e-9, "deck thickness, floor 0.03: {got} vs {want}");
+    let held = 3.0 * eps0 * 0.063 / 0.2 * 10.0;
+    let got = cc(&format!("{base}thickness met1 0.063\n"), &no_widths());
+    assert!((got - held).abs() < 1e-9, "default floor 0.2 holds the gap: {got} vs {held}");
+    assert_eq!(cc(base, &no_widths()), 0.0, "no thickness anywhere: no field coupling (rule coupling is 0)");
+    let lef: BTreeMap<String, f64> = [("met1".to_string(), 0.1)].into();
+    let lef_wins = 3.0 * eps0 * 0.1 / 0.032 * 10.0;
+    let got = cc(&format!("{base}thickness met1 0.063\ngap_min 0.03\n"), &lef);
+    assert!((got - lef_wins).abs() < 1e-9, "the LEF's thickness wins: {got} vs {lef_wins}");
+    assert!(RcRules::parse("met1 0.1 0.05\ngap_min 0\n").is_err(), "gap_min must be > 0");
+}

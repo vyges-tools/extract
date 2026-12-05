@@ -84,7 +84,7 @@ fn lateral_cap(
         // fringe-corrected by the ground-competition fall-off when the
         // layer height is known (else bare plate).
         let h = rules.heights.get(layer).copied().unwrap_or(0.0);
-        crate::field::coupling_per_um_fringe(rules.eps_r, t, h, gap) * ov
+        crate::field::coupling_per_um_fringe_floor(rules.eps_r, t, h, gap, rules.gap_min) * ov
     } else if l.coupling_per_um > 0.0 {
         l.coupling_per_um * ov * couple_shape(rules, layer, l, gap)
     } else {
@@ -237,7 +237,8 @@ pub fn extract_coupling_full(
     max_pairs: usize,
 ) -> Vec<CouplingCap> {
     let width = |layer: &str| widths.get(layer).copied().unwrap_or(0.0);
-    let thickness = |layer: &str| thicknesses.get(layer).copied().unwrap_or(0.0);
+    // the LEF's THICKNESS, else the deck's `thickness` line
+    let thickness = |layer: &str| thicknesses.get(layer).or_else(|| rules.thicknesses.get(layer)).copied().unwrap_or(0.0);
 
     // flatten to a global segment list tagged with its owning net
     struct SegRef<'a> {

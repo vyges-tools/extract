@@ -9,6 +9,8 @@
 //! met2     0.125        0.072       0.044
 //! via      5.0                                  # default per-via resistance (ohm)
 //! rsheet   met1 0.125                           # sheet resistance (ohm/square)
+//! thickness met1 0.36                           # metal thickness (um) when the LEF has none
+//! gap_min  0.2                                  # field-kernel gap floor (um)
 //! ```
 //!
 //! `res` is resistance per micron at the layer's nominal routing width; `cap` is
@@ -58,6 +60,14 @@ pub struct RcRules {
     /// Per-layer metal height above the ground plane (um), for the fringe-corrected
     /// field kernel (`height <layer> <um>`). Empty -> bare parallel-plate coupling.
     pub heights: BTreeMap<String, f64>,
+    /// Per-layer metal thickness (um, `thickness <layer> <um>`) for the field kernel, used when
+    /// the LEF gives none (a tech LEF need not carry THICKNESS); the LEF's value wins.
+    pub thicknesses: BTreeMap<String, f64>,
+    /// The field kernel's gap floor (um, `gap_min <um>`): below it the plate's `1/gap` is held.
+    /// Default [`crate::field::GAP_MIN_UM`], set for a node whose minimum spacing is near it; a
+    /// node with a much smaller minimum spacing must lower it, or minimum-pitch coupling is
+    /// understated by the ratio.
+    pub gap_min: f64,
     /// Areal coupling (fF/um^2) between a pair of (different) layers whose
     /// footprints overlap — keyed by the layer names sorted ascending.
     pub interlayer: BTreeMap<(String, String), f64>,
@@ -148,6 +158,8 @@ impl RcRules {
             eps_r: 0.0,
             shield_k: 0.0,
             heights: BTreeMap::new(),
+            thicknesses: BTreeMap::new(),
+            gap_min: crate::field::GAP_MIN_UM,
             interlayer: BTreeMap::new(),
             rsheet,
             couple_shapes: BTreeMap::new(),
@@ -235,6 +247,8 @@ impl RcRules {
             eps_r: 0.0,
             shield_k: 0.0,
             heights: BTreeMap::new(),
+            thicknesses: BTreeMap::new(),
+            gap_min: crate::field::GAP_MIN_UM,
             interlayer: BTreeMap::new(),
             rsheet: BTreeMap::new(),
             couple_shapes: BTreeMap::new(),
@@ -269,6 +283,8 @@ impl RcRules {
         let mut eps_r = 0.0;
         let mut shield_k = 0.0;
         let mut heights = BTreeMap::new();
+        let mut thicknesses = BTreeMap::new();
+        let mut gap_min = crate::field::GAP_MIN_UM;
         let mut interlayer = BTreeMap::new();
         let mut rsheet = BTreeMap::new();
         let mut couple_shapes: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
@@ -336,6 +352,21 @@ impl RcRules {
                 );
                 continue;
             }
+            if toks[0].eq_ignore_ascii_case("gap_min") {
+                gap_min = num(toks.get(1).copied().unwrap_or(""), "gap_min")?;
+                if gap_min <= 0.0 {
+                    return Err(RulesError("gap_min must be > 0".into()));
+                }
+                continue;
+            }
+            if toks[0].eq_ignore_ascii_case("thickness") {
+                let layer = toks.get(1).copied().unwrap_or("");
+                if layer.is_empty() {
+                    return Err(RulesError("thickness needs `layer <um>`".into()));
+                }
+                thicknesses.insert(layer.to_string(), num(toks.get(2).copied().unwrap_or(""), "thickness")?);
+                continue;
+            }
             if toks[0].eq_ignore_ascii_case("height") {
                 let layer = toks.get(1).copied().unwrap_or("");
                 if layer.is_empty() {
@@ -387,6 +418,8 @@ impl RcRules {
             eps_r,
             shield_k,
             heights,
+            thicknesses,
+            gap_min,
             interlayer,
             rsheet,
             couple_shapes,

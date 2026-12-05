@@ -34,7 +34,12 @@ pub const GAP_MIN_UM: f64 = 0.2;
 /// same-layer wires at edge-to-edge `gap_um`, for metal of `thickness_um` —
 /// bare sidewall parallel-plate (no fringe/ground correction).
 pub fn coupling_per_um(eps_r: f64, thickness_um: f64, gap_um: f64) -> f64 {
-    eps_r * EPS0_FF_PER_UM * thickness_um / gap_um.max(GAP_MIN_UM)
+    coupling_per_um_floor(eps_r, thickness_um, gap_um, GAP_MIN_UM)
+}
+
+/// [`coupling_per_um`] with the gap floor given (a deck's `gap_min`).
+pub fn coupling_per_um_floor(eps_r: f64, thickness_um: f64, gap_um: f64, gap_min_um: f64) -> f64 {
+    eps_r * EPS0_FF_PER_UM * thickness_um / gap_um.max(gap_min_um)
 }
 
 /// Fringe-corrected coupling (Sakurai-Tamaru style): the sidewall parallel-plate
@@ -45,10 +50,15 @@ pub fn coupling_per_um(eps_r: f64, thickness_um: f64, gap_um: f64) -> f64 {
 /// bare plate misses, and the layer-dependent term (via `H`) that tightens the
 /// per-net spread. Falls back to the plate form when `H <= 0`.
 pub fn coupling_per_um_fringe(eps_r: f64, thickness_um: f64, height_um: f64, gap_um: f64) -> f64 {
+    coupling_per_um_fringe_floor(eps_r, thickness_um, height_um, gap_um, GAP_MIN_UM)
+}
+
+/// [`coupling_per_um_fringe`] with the gap floor given (a deck's `gap_min`).
+pub fn coupling_per_um_fringe_floor(eps_r: f64, thickness_um: f64, height_um: f64, gap_um: f64, gap_min_um: f64) -> f64 {
     if height_um <= 0.0 {
-        return coupling_per_um(eps_r, thickness_um, gap_um);
+        return coupling_per_um_floor(eps_r, thickness_um, gap_um, gap_min_um);
     }
-    let s = gap_um.max(GAP_MIN_UM);
+    let s = gap_um.max(gap_min_um);
     let falloff = (-4.0 * s / (s + 8.01 * height_um)).exp();
     eps_r * EPS0_FF_PER_UM * 1.41 * (thickness_um / s) * falloff
 }
