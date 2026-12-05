@@ -99,32 +99,12 @@ def wire_geom(region, dbu):
     return area, perim, w, length
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--gds", required=True)
-    ap.add_argument("--top", default=None)
-    ap.add_argument("--layermap", required=True)
-    ap.add_argument("--routing-only", action="store_true")
-    ap.add_argument("--out", default="-")
-    ap.add_argument("--design", default=None)
-    args = ap.parse_args()
-
-    import klayout.db as db  # deferred so --help works without the module
-
-    ly = db.Layout()
-    ly.read(args.gds)
-    dbu = ly.dbu
-    top = ly.cell(args.top) if args.top else None
-    if top is None:
-        top = ly.top_cell()
-    design = args.design or (args.top or top.name)
-    log(f"gds={args.gds} top={top.name} dbu={dbu}")
-
-    metals, vias, text = parse_layermap(args.layermap)
-    if not metals:
-        log("no metal layers in layermap — nothing to extract")
-        sys.exit(2)
-
+def extract(db, ly, top, dbu, metals, vias, text, join=()):
+    """Connectivity over the whole hierarchy, then the netlist FLATTENED: each piece of metal belongs to
+    exactly one net of the top circuit. Without the flatten, a net crossing a cell boundary is also
+    dumped once per child circuit it reaches (its shapes read recursively), double counting its C.
+    `join`: label names whose separate islands are joined into one net (the label says they are one).
+    """
     l2n = db.LayoutToNetlist(db.RecursiveShapeIterator(ly, top, []))
     l2n.dbu = dbu
 
@@ -156,12 +136,56 @@ def main():
             if tx["metal"] is None or m["name"] == tx["metal"]:
                 l2n.connect(regions[m["name"]], tl)
 
+    for name in join:
+        l2n.join_net_names(name)
     l2n.extract_netlist()
     nl = l2n.netlist()
+    nl.flatten()
+    return l2n, regions, nl
+
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--gds", required=True)
+    ap.add_argument("--top", default=None)
+    ap.add_argument("--layermap", required=True)
+    ap.add_argument("--routing-only", action="store_true")
+    ap.add_argument("--out", default="-")
+    ap.add_argument("--design", default=None)
+    args = ap.parse_args()
+
+    import klayout.db as db  # deferred so --help works without the module
+
+    ly = db.Layout()
+    ly.read(args.gds)
+    dbu = ly.dbu
+    top = ly.cell(args.top) if args.top else None
+    if top is None:
+        top = ly.top_cell()
+    design = args.design or (args.top or top.name)
+    log(f"gds={args.gds} top={top.name} dbu={dbu}")
+
+    metals, vias, text = parse_layermap(args.layermap)
+    if not metals:
+        log("no metal layers in layermap — nothing to extract")
+        sys.exit(2)
+
+    l2n, regions, nl = extract(db, ly, top, dbu, metals, vias, text)
+    # a label on two islands not joined in the metal we read (joined below it, in layers we do not read):
+    # one net, as the label says, so the SPEF never carries a net name twice
+    seen, dup = set(), set()
+    for net in nl.circuit_by_name(top.name).each_net():
+        n = net.expanded_name()
+        if n and not n.startswith("$"):
+            (dup if n in seen else seen).add(n)
+    if dup:
+        log(f"joined by label (islands not connected in the layers read): {' '.join(sorted(dup))}")
+        l2n, regions, nl = extract(db, ly, top, dbu, metals, vias, text, sorted(dup))
 
     lines = [f"# vyges-klayout-netdump v1", f"DESIGN {design}"]
     n_nets = 0
-    for circuit in nl.each_circuit():
+    for circuit in [nl.circuit_by_name(top.name)]:
         for net in circuit.each_net():
             name = net.expanded_name()
             if not name:
