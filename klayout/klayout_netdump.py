@@ -190,7 +190,9 @@ def main():
             lines.append(f"NET {name} {cap_ff:.6g}")
             # pins: attach one per distinct label on the net (best-effort hookup)
             for pin in net.each_pin():
-                pn = pin.name() or "P"
+                # each_pin yields a NetPinRef; the Pin (and its name) is behind .pin()
+                p = pin.pin() if hasattr(pin, "pin") else pin
+                pn = (p.name() if p is not None and hasattr(p, "name") else "") or "P"
                 lines.append(f"PIN {name} {pn} B")
             lines.extend(seg_lines)
             lines.append(f"GCAP {name} {cap_ff:.6g}")

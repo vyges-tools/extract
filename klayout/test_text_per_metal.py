@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Rule: a `text <l>/<dt> <metal>` layer names nets on that metal only. A label drawn over two stacked metals that
 # are NOT joined by a via must not merge them; with a `text` line that names no metal it labels every metal, as
-# before. Needs the klayout Python module; exits 0 with a note when it is absent (CI has none).
+# before. A net crossing a cell boundary (a pin in the child circuit) must not crash the dump. Needs the klayout Python module; exits 0 with a note when it is absent (CI has none).
 # Run: python3 klayout/test_text_per_metal.py [path/to/klayout_netdump.py]
 import os, subprocess, sys, tempfile
 try:
@@ -36,4 +36,12 @@ assert bound.get("A") == ["M1"], f"label bound to M1: net A is the M1 wire only,
 assert any(v == ["M2"] for k, v in bound.items() if k != "A"), f"the M2 wire is its own net, got {bound}"
 free = run("text 1/20")
 assert sorted(free.get("A", [])) == ["M1", "M2"], f"label on every metal: both wires named A, got {free}"
+# a net that crosses a cell boundary gives the child circuit a pin: the dump must not crash on it
+sub = ly.create_cell("sub"); sub.shapes(m1).insert(db.Box(0, 1000, 2000, 1100))
+top.insert(db.CellInstArray(sub.cell_index(), db.Trans()))
+top.shapes(m1).insert(db.Box(2000, 1000, 4000, 1100))
+top.shapes(t1).insert(db.Text("B", db.Trans(db.Vector(3000, 1050))))
+ly.write(gds)
+hier = run("text 1/20 M1")
+assert hier.get("B") == ["M1"], f"hierarchical net B dumped, got {hier}"
 print("ok")
