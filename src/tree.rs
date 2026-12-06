@@ -288,15 +288,16 @@ pub fn build_network(
         let b = node_of(&mut sub, &mut at_loc, &mut nodes, seg.b, &seg.layer);
         // Manhattan length, in microns, from the quantized endpoints.
         let len = ((seg.b.0 - seg.a.0).abs() + (seg.b.1 - seg.a.1).abs()) as f64 / 1000.0;
-        let half_c = len * l.cap_per_um / 2.0;
+        let w = if seg.width_um > 0.0 {
+            seg.width_um
+        } else {
+            widths.get(&seg.layer).copied().unwrap_or(0.0)
+        };
+        // grounded cap, width-aware with a `cground` line
+        let half_c = len * rules.ground_per_um(&seg.layer, w).unwrap_or(l.cap_per_um) / 2.0;
         nodes[a].cap_ff += half_c;
         nodes[b].cap_ff += half_c;
         if a != b {
-            let w = if seg.width_um > 0.0 {
-                seg.width_um
-            } else {
-                widths.get(&seg.layer).copied().unwrap_or(0.0)
-            };
             let res_ohm = rules
                 .wire_res(&seg.layer, len, w)
                 .unwrap_or(len * l.res_per_um);

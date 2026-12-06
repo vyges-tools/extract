@@ -105,3 +105,34 @@ fn ndr_segment_width_overrides_layer_default() {
         "NDR width overrides the LEF default: {r_wide}"
     );
 }
+
+/// Rule: with `cground <layer> <area> <edge>`, a wire's grounded C per micron is `area · w + 2 · edge`, w
+/// the segment's own width when drawn, else the LEF width; with no width known, or no `cground` line, it is
+/// the layer's `cap` column. Lumped and distributed paths give the same total.
+#[test]
+fn ground_cap_is_width_aware_with_cground() {
+    use std::collections::BTreeMap;
+    use vyges_extract::tree::build_network;
+    let with = RcRules::parse("met1 0.125 0.078\ncground met1 0.01 0.02\n").unwrap();
+    let without = RcRules::parse("met1 0.125 0.078\n").unwrap();
+    let net = |w: f64| {
+        let mut s = Segment::wire("met1", 0.0, 0.0, 10.0, 0.0);
+        s.width_um = w;
+        DefNet { name: "n".into(), raw_name: String::new(), pins: vec![], segments: vec![s], vias: 0, via_points: Vec::new() }
+    };
+    let lef: BTreeMap<String, f64> = [("met1".to_string(), 0.5)].into();
+    let none = BTreeMap::new();
+    let lumped = |r: &RcRules, n: &DefNet, w: &BTreeMap<String, f64>| extract_net(n, r, w).unwrap().cap_ff;
+    let tree = |r: &RcRules, n: &DefNet, w: &BTreeMap<String, f64>| {
+        build_network(n, r, w, &BTreeMap::new()).built().expect("one wire builds").nodes.iter().map(|x| x.cap_ff).sum::<f64>()
+    };
+    for (what, r, n, w, want) in [
+        ("LEF width 0.5: 10 x (0.005 + 0.04)", &with, net(0.0), &lef, 0.45),
+        ("drawn width 2 wins: 10 x (0.02 + 0.04)", &with, net(2.0), &lef, 0.6),
+        ("no width known: the cap column", &with, net(0.0), &none, 0.78),
+        ("no cground line: the cap column", &without, net(2.0), &lef, 0.78),
+    ] {
+        assert!((lumped(r, &n, w) - want).abs() < 1e-9, "{what}: lumped {}", lumped(r, &n, w));
+        assert!((tree(r, &n, w) - want).abs() < 1e-9, "{what}: tree {}", tree(r, &n, w));
+    }
+}

@@ -81,7 +81,8 @@ pub fn extract_net(
             widths.get(&seg.layer).copied().unwrap_or(0.0)
         };
         res_ohm += rules.wire_res(&seg.layer, seg.len_um(), w).unwrap_or(0.0);
-        cap_ff += seg.len_um() * l.cap_per_um; // grounded cap; coupling is separate (see coupling.rs)
+        // grounded cap (width-aware with a `cground` line); coupling is separate (see coupling.rs)
+        cap_ff += seg.len_um() * rules.ground_per_um(&seg.layer, w).unwrap_or(l.cap_per_um);
     }
     res_ohm += net.vias as f64 * rules.via_res;
     Ok(NetParasitics {

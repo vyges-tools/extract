@@ -11,6 +11,7 @@
 //! rsheet   met1 0.125                           # sheet resistance (ohm/square)
 //! thickness met1 0.36                           # metal thickness (um) when the LEF has none
 //! gap_min  0.2                                  # field-kernel gap floor (um)
+//! cground  met1 0.04 0.03                        # ground C per area (fF/um2) and per edge (fF/um, each side)
 //! ```
 //!
 //! `res` is resistance per micron at the layer's nominal routing width; `cap` is
@@ -76,6 +77,11 @@ pub struct RcRules {
     /// (width from the LEF routing width, or a per-segment width if one is known)
     /// instead of the width-blind `res · length`. Empty -> the `res` column is used.
     pub rsheet: BTreeMap<String, f64>,
+    /// Per-layer **width-aware ground capacitance** (`cground <layer> <fF/um2> <fF/um>`): an area term
+    /// and a fringe term per edge, so a segment of width `w` grounds `len · (area · w + 2 · edge)`. When
+    /// present it replaces the width-blind `cap` column for that layer (a wide rail and a short island
+    /// no longer get a minimum-width line's value). Empty -> `cap · len`.
+    pub cground: BTreeMap<String, (f64, f64)>,
 }
 
 /// Order-independent key for a layer pair.
@@ -163,6 +169,7 @@ impl RcRules {
             interlayer: BTreeMap::new(),
             rsheet,
             couple_shapes: BTreeMap::new(),
+            cground: BTreeMap::new(),
         }
     }
 
@@ -252,6 +259,7 @@ impl RcRules {
             interlayer: BTreeMap::new(),
             rsheet: BTreeMap::new(),
             couple_shapes: BTreeMap::new(),
+            cground: BTreeMap::new(),
         }
     }
 
@@ -273,6 +281,9 @@ impl RcRules {
         for (name, r) in &self.rsheet {
             s.push_str(&format!("rsheet {} {}\n", name, r));
         }
+        for (name, (a, e)) in &self.cground {
+            s.push_str(&format!("cground {} {} {}\n", name, a, e));
+        }
         s
     }
 
@@ -288,6 +299,7 @@ impl RcRules {
         let mut interlayer = BTreeMap::new();
         let mut rsheet = BTreeMap::new();
         let mut couple_shapes: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
+        let mut cground = BTreeMap::new();
         for raw in text.lines() {
             let toks: Vec<&str> = strip_comment(raw).split_whitespace().collect();
             if toks.is_empty() {
@@ -350,6 +362,19 @@ impl RcRules {
                     layer.to_string(),
                     num(toks.get(2).copied().unwrap_or(""), "rsheet")?,
                 );
+                continue;
+            }
+            if toks[0].eq_ignore_ascii_case("cground") {
+                let layer = toks.get(1).copied().unwrap_or("");
+                if layer.is_empty() || toks.len() != 4 {
+                    return Err(RulesError("cground needs `layer <fF/um2> <fF/um per edge>`".into()));
+                }
+                let area = num(toks[2], &format!("{layer} cground area"))?;
+                let edge = num(toks[3], &format!("{layer} cground edge"))?;
+                if area < 0.0 || edge < 0.0 {
+                    return Err(RulesError(format!("cground {layer}: negative capacitance")));
+                }
+                cground.insert(layer.to_string(), (area, edge));
                 continue;
             }
             if toks[0].eq_ignore_ascii_case("gap_min") {
@@ -423,6 +448,7 @@ impl RcRules {
             interlayer,
             rsheet,
             couple_shapes,
+            cground,
         })
     }
 
@@ -433,6 +459,18 @@ impl RcRules {
 
     pub fn layer(&self, name: &str) -> Option<&LayerRc> {
         self.layers.get(name)
+    }
+
+    /// Grounded capacitance per micron of a wire `width_um` wide on `layer`: `area · w + 2 · edge` when
+    /// the deck gives `cground` for the layer and the width is known (> 0), else the layer's `cap`
+    /// column. `None` for a layer with no rule.
+    #[must_use]
+    pub fn ground_per_um(&self, layer: &str, width_um: f64) -> Option<f64> {
+        let l = self.layers.get(layer)?;
+        Some(match self.cground.get(layer) {
+            Some((area, edge)) if width_um > 0.0 => area * width_um + 2.0 * edge,
+            _ => l.cap_per_um,
+        })
     }
 
     /// Layers carrying no resistance and layers carrying no capacitance, as `(no_r, no_c)`.
@@ -512,6 +550,21 @@ mod incomplete_tests {
         assert_eq!(no_r, vec!["M1", "M2"]);
         assert_eq!(no_c, vec!["M1", "M2"]);
         assert!(r.is_incomplete());
+    }
+
+    /// Rule: `cground <layer> <area> <edge>` parses into the width-aware ground model, round-trips through
+    /// `to_deck`, and a missing or negative value is an error, not a silent zero.
+    #[test]
+    fn cground_parses_round_trips_and_refuses_bad_values() {
+        let r = deck("M1 0.1 0.2\ncground M1 0.03 0.011\n");
+        assert_eq!(r.cground.get("M1"), Some(&(0.03, 0.011)));
+        assert!((r.ground_per_um("M1", 0.5).unwrap() - (0.015 + 0.022)).abs() < 1e-12);
+        assert_eq!(r.ground_per_um("M1", 0.0), Some(0.2));
+        assert_eq!(r.ground_per_um("M2", 0.5), None);
+        assert_eq!(RcRules::parse(&r.to_deck()).unwrap().cground, r.cground);
+        for bad in ["M1 0.1 0.2\ncground M1 0.03\n", "M1 0.1 0.2\ncground M1 -0.03 0.01\n", "M1 0.1 0.2\ncground M1 0.03 x\n"] {
+            assert!(RcRules::parse(bad).is_err(), "{bad:?} parsed");
+        }
     }
 
     #[test]
