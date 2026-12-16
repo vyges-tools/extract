@@ -17,8 +17,8 @@ Two conventions to get right, and both have bitten us:
     how a 1.8x gap was first written down as 2.8x. Here both sides use the same rule: a net's
     coupling is every coupling cap touching it, counted once per net.
 
-Our side is read from `--json` rather than from our own SPEF, because our SPEF folds per-pin
-Liberty Cin into the grounded entries and the reference declares `PIN_CAP NONE`. The JSON carries
+Our side is read from `--json` rather than from our own SPEF, because until 2026-12-16 our SPEF folded
+per-pin Liberty Cin into the grounded entries while the reference declares `PIN_CAP NONE`. The JSON carries
 wire ground and the coupling pair list separately, which is the like-for-like pair.
 
     python3 decompose.py --ref sign-off.spef --ours ours.json [--def routed.def]

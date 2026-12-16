@@ -144,8 +144,11 @@ fn native_conn_hookup_direction_and_cin() {
     // driver marked O, load marked I with its Cin
     assert!(s.contains(":X O\n"), "spef:\n{s}");
     assert!(s.contains(":CLK I *L 3"), "spef:\n{s}");
-    // net cap grew by the 3 fF load Cin (0.45 wire + 3.0)
-    assert!(s.contains("*D_NET *1 3.45"), "spef:\n{s}");
+    // Rule (`PIN_CAP NONE`): the net's capacitance is the wire's 0.45 alone, in the total and in the
+    // entries. The reader adds the load's 3 fF from the Liberty; written here too, it counted twice.
+    assert_eq!(d_net(&s, "*1"), 0.45, "spef:\n{s}");
+    let caps: f64 = s.split("*CAP\n").nth(1).unwrap().lines().take_while(|l| !l.starts_with('*')).map(|l| l.split_whitespace().last().unwrap().parse::<f64>().unwrap()).sum();
+    assert!((caps - 0.45).abs() < 1e-9, "entries sum to {caps}:\n{s}");
 }
 
 /// Every `*<id>` in the body must resolve to an entry in `*NAME_MAP`.

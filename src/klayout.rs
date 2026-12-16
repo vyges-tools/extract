@@ -54,7 +54,8 @@ pub struct KlResult {
 
 /// Attach std-cell pin/device hookup to an RC-only Spef: for each DEF net, add a
 /// `*CONN` entry per (instance,pin) with direction (cell LEF MACRO, else liberty)
-/// and, for loads, the liberty input capacitance — added to the net's total cap.
+/// and, for loads, the liberty input capacitance, stated on the connection (`*L`) only: the net's
+/// total stays the wire's, since a timer adds the pins from the Liberty.
 /// Returns the number of pins hooked up. Net names must match between the SPEF
 /// (KLayout labels) and the DEF.
 pub fn attach_hookup(spef: &mut Spef, def: &Def, resolver: &PinResolver) -> usize {
@@ -64,10 +65,8 @@ pub fn attach_hookup(spef: &mut Spef, def: &Def, resolver: &PinResolver) -> usiz
             continue;
         };
         rc.conns.clear();
-        let mut cin_sum = 0.0;
         for (inst, pin) in &dnet.pins {
             let (dir, cap_ff) = resolver.resolve(inst, pin);
-            cin_sum += cap_ff;
             rc.conns.push(PinConn {
                 inst: inst.clone(),
                 pin: pin.clone(),
@@ -81,7 +80,6 @@ pub fn attach_hookup(spef: &mut Spef, def: &Def, resolver: &PinResolver) -> usiz
             });
             hooked += 1;
         }
-        rc.cap_ff += cin_sum; // net cap now includes the load pin caps
     }
     hooked
 }
@@ -321,8 +319,8 @@ mod tests {
         assert_eq!(a.dir, PinDir::Input);
         assert!((a.cap_ff - 1.2).abs() < 1e-6, "Cin was {}", a.cap_ff);
         assert!(
-            (rc.cap_ff - 3.2).abs() < 1e-6,
-            "net cap should be 2.0 + 1.2 Cin, was {}",
+            (rc.cap_ff - 2.0).abs() < 1e-6,
+            "net cap should be the wire's 2.0, without the 1.2 Cin, was {}",
             rc.cap_ff
         );
 

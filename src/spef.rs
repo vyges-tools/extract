@@ -425,12 +425,13 @@ pub fn render_distributed(
                     .unwrap_or((vyges_loom::lef::PinDir::Unknown, 0.0))
             })
             .collect();
-        let cin_sum: f64 = hk.iter().map(|(_, c)| *c).sum();
-        // total net cap = grounded wire + coupling + per-load pin Cin
+        // Total net cap = grounded wire + coupling, as the header's `PIN_CAP NONE` says. A load's own
+        // capacitance is stated on its `*CONN` entry (`*L`) and nowhere else: every timer adds it from
+        // the Liberty, so counted here too it loads the net twice.
         s.push_str(&format!(
             "*D_NET *{} {}\n",
             nid,
-            val(net.cap_ff + cpl + cin_sum)
+            val(net.cap_ff + cpl)
         ));
 
         s.push_str("*CONN\n");
@@ -465,14 +466,6 @@ pub fn render_distributed(
         for (n_, c) in &caps {
             ci += 1;
             s.push_str(&format!("{ci} {n_} {}\n", val(*c)));
-        }
-        // per-load pin Cin, grounded at the pin node (keeps Σ*CAP = *D_NET cap)
-        for (k, (iid, pin)) in pin_ids[n].iter().enumerate() {
-            let cap = hk[k].1;
-            if cap > 0.0 {
-                ci += 1;
-                s.push_str(&format!("{ci} {} {}\n", node_label(*iid, pin), val(cap)));
-            }
         }
         // coupling caps listed under net A, between A's and B's representative nodes
         if let Some(list) = under.get(&net.name) {
